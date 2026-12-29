@@ -22,13 +22,10 @@ def _bool_env(name: str, default: bool) -> bool:
 class Settings:
     # --- LLM (Google Gemini) ---
     google_api_key: str = os.getenv("GOOGLE_API_KEY", "")
-    gemini_model: str = os.getenv("GEMINI_MODEL", "gemini-3.1-pro")
+    gemini_model: str = os.getenv("GEMINI_MODEL", "gemini-3.1-flash-lite")
 
     # --- Optional web-search tool (agentic fallback) ---
     tavily_api_key: str = os.getenv("TAVILY_API_KEY", "")
-
-    # --- Embeddings (local, free, no API key - runs via ONNX/fastembed) ---
-    embedding_model: str = os.getenv("EMBEDDING_MODEL", "BAAI/bge-small-en-v1.5")
 
     # --- Storage ---
     chroma_persist_dir: str = os.getenv("CHROMA_PERSIST_DIR", "./data/chroma_db")
@@ -49,9 +46,12 @@ class Settings:
     scrape_max_pages_limit: int = int(os.getenv("SCRAPE_MAX_PAGES_LIMIT", "25"))
 
     # --- API ---
+    # The bundled frontend is served by the same app, so it needs no CORS entry.
     allowed_origins: list = field(
-        default_factory=lambda: [o.strip() for o in os.getenv("ALLOWED_ORIGINS", "*").split(",")]
+        default_factory=lambda: [o.strip() for o in os.getenv("ALLOWED_ORIGINS", "").split(",") if o.strip()]
     )
+    max_upload_mb: int = int(os.getenv("MAX_UPLOAD_MB", "10"))
+    max_upload_files: int = int(os.getenv("MAX_UPLOAD_FILES", "10"))
 
     @property
     def web_search_enabled(self) -> bool:

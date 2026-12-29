@@ -17,7 +17,6 @@ from typing import List, Optional
 
 from langchain_chroma import Chroma
 from langchain_classic.retrievers import EnsembleRetriever
-from langchain_community.embeddings import FastEmbedEmbeddings
 from langchain_community.retrievers import BM25Retriever
 from langchain_core.documents import Document
 from langchain_huggingface import HuggingFaceEmbeddings
@@ -25,7 +24,7 @@ from langchain_huggingface import HuggingFaceEmbeddings
 from app.config import settings
 
 _lock = threading.Lock()
-_embeddings: Optional[FastEmbedEmbeddings] = None
+_embeddings: Optional[HuggingFaceEmbeddings] = None
 _vectorstore: Optional[Chroma] = None
 _bm25_cache: Optional[BM25Retriever] = None
 _bm25_dirty = True

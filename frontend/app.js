@@ -64,7 +64,7 @@ async function checkHealth() {
     const data = await res.json();
     statusDot.classList.remove("status-ok", "status-error");
     statusDot.classList.add(data.status === "ok" ? "status-ok" : "status-error");
-    statusDot.title = `Groq model: ${data.groq_model}`;
+    statusDot.title = `Gemini model: ${data.gemini_model}`;
 
     webSearchIndicator.classList.toggle("enabled", !!data.web_search_enabled);
     webSearchIndicator.querySelector(".label").textContent = data.web_search_enabled
@@ -198,6 +198,12 @@ function sendMessage(text) {
     fullText += data.content;
     contentEl.textContent = fullText;
     messagesEl.scrollTop = messagesEl.scrollHeight;
+  });
+
+  // The answer failed its self-check and is being rewritten from scratch.
+  es.addEventListener("reset", () => {
+    fullText = "";
+    contentEl.textContent = "";
   });
 
   es.addEventListener("sources", (e) => {

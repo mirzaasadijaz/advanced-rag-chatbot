@@ -23,7 +23,7 @@ def _get_compressor():
         
     if _compressor is None:
         try:
-            from langchain.retrievers.document_compressors import CrossEncoderReranker
+            from langchain_classic.retrievers.document_compressors import CrossEncoderReranker
             from langchain_community.cross_encoders import HuggingFaceCrossEncoder
 
             # ms-marco-MiniLM-L-6-v2 is a smaller, faster cross-encoder model 
