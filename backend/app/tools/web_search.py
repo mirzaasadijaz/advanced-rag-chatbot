@@ -4,11 +4,14 @@ into the same `documents` list the vector retriever fills - the generate
 node doesn't need to know whether a chunk came from the knowledge base or
 the live web.
 """
+import logging
 from typing import List
 
 from langchain_core.documents import Document
 
 from app.config import settings
+
+logger = logging.getLogger(__name__)
 
 _tool = None
 
@@ -34,12 +37,9 @@ def web_search_documents(query: str, max_results: int = 4) -> List[Document]:
         # String is safer for simple string inputs.
         raw = tool.invoke(query)
     except Exception as e:
-        return [
-            Document(
-                page_content=f"Web search failed: {e}",
-                metadata={"source": "web_search_error", "title": "Web search error"},
-            )
-        ]
+        # Never return the error as a Document: it would be cited as a source.
+        logger.warning("web search failed: %s", type(e).__name__)
+        return []
 
     # TavilySearchResults usually returns a list of dictionaries directly
     items = raw.get("results", []) if isinstance(raw, dict) else (raw if isinstance(raw, list) else [])

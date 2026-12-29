@@ -3,9 +3,13 @@ from typing import List, Optional
 from pydantic import BaseModel, Field
 
 
+MAX_MESSAGE_CHARS = 4000
+
+
 class ChatRequest(BaseModel):
-    message: str
-    thread_id: str = "default"
+    message: str = Field(min_length=1, max_length=MAX_MESSAGE_CHARS)
+    # Required: a shared default would put unrelated callers in one conversation.
+    thread_id: str = Field(min_length=8, max_length=100)
 
 
 class SourceChunk(BaseModel):
@@ -23,7 +27,7 @@ class ChatResponse(BaseModel):
 
 
 class IngestUrlRequest(BaseModel):
-    url: str
+    url: str = Field(max_length=2000)
     crawl: bool = False
     max_pages: int = Field(default=5, ge=1, le=25)
 
@@ -41,6 +45,6 @@ class SourceInfo(BaseModel):
 
 class HealthResponse(BaseModel):
     status: str
-    gemini_model: str 
+    gemini_model: str
     web_search_enabled: bool
     documents_ingested: bool

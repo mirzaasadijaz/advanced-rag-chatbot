@@ -1,151 +1,115 @@
 # Advanced RAG Chatbot
 
-A retrieval-augmented chatbot built with **LangGraph**, **LangChain**, and **Gemini** — a FastAPI
-backend plus a small web chat frontend, wired around a self-correcting RAG pipeline instead of a
-single naive retrieve-then-generate call.
+> **This project has a successor.** New work happens in
+> [DocAnswer](https://github.com/mirzaasadijaz/Agentic-RAG-with-LangGraph-Hybrid-Search-Reranking),
+> which includes the useful parts of this repository. Use DocAnswer for anything new.
 
-It answers from documents you upload, a website you point it at, or a live web search fallback,
-and it checks its own answers before returning them.
+A document chatbot with a FastAPI backend and a small web chat page. It answers
+from files you upload, from web pages you add, or from a live web search, using
+a LangGraph pipeline that grades its sources and checks its own answers.
 
-## What makes this "advanced"
+## Original purpose
 
-A plain RAG chatbot does: embed the question → similarity search → stuff results into a prompt →
-generate. This project adds three well-known techniques on top of that, all orchestrated as a
-LangGraph state machine:
+This was a reference implementation of "advanced RAG" techniques: how far
+adaptive routing, hybrid search, reranking and self-checking improve on a plain
+"search, then generate" chatbot, while staying small enough to read in one
+sitting.
 
-- **Adaptive routing** — a router decides whether a question even needs the knowledge base
-  (skips retrieval entirely for "hello" or "what can you do").
-- **Hybrid retrieval + reranking** — dense vector search (Chroma) and sparse keyword search
-  (BM25) are fused via reciprocal rank fusion, then the combined results are reranked with a
-  local cross-encoder (FlashRank) before anything reaches the LLM.
-- **Corrective RAG (CRAG)** — retrieved chunks are relevance-graded by the LLM; if too few are
-  relevant, the graph automatically falls back to a live web search (Tavily) instead of
-  answering from weak context.
-- **Self-correction** — the generated answer is checked for groundedness (is it actually
-  supported by the retrieved facts?) and relevance (does it address the question?). If either
-  check fails, the graph regenerates with a stricter prompt, bounded by
-  `MAX_SELF_CORRECT_RETRIES` so it can't loop forever.
-- **Query rewriting** — follow-up questions ("what about its pricing?") are rewritten into
-  standalone questions using chat history before retrieval, so pronouns don't break search.
+## What it does
 
-See `backend/app/graph/build.py` for the graph topology and `backend/app/graph/nodes.py` for
-what each node does.
+- **Routing**: decides if a question needs the knowledge base at all.
+- **Hybrid search**: Chroma vectors and BM25 keywords, fused by rank.
+- **Reranking**: a local cross-encoder keeps the best passages.
+- **Corrective retrieval**: grades each passage and falls back to a Tavily web
+  search when none is relevant (needs a Tavily key).
+- **Self-check**: tests the answer against its sources and rewrites it up to
+  `MAX_SELF_CORRECT_RETRIES` times.
+- **Follow-up questions**: rewritten into standalone questions using the chat history.
+- **Ingestion**: PDF, TXT, MD and DOCX uploads, plus public web pages with an
+  optional crawl of the same site.
+- **Chat page**: answers appear word by word, with source tags.
 
-## Project layout
+## Architecture
 
 ```
-rag-chatbot/
-├── backend/
-│   ├── app/
-│   │   ├── main.py            FastAPI app: ingestion + chat endpoints, static frontend hosting
-│   │   ├── config.py          Settings, loaded from .env
-│   │   ├── llm.py             Gemini chat model factory
-│   │   ├── schemas.py         Pydantic request/response models
-│   │   ├── graph/             LangGraph state, nodes, and graph assembly
-│   │   ├── ingestion/         File loaders (PDF/TXT/MD/DOCX) and website scraper
-│   │   ├── retrieval/         Chroma + BM25 hybrid retriever, FlashRank reranker
-│   │   └── tools/             Tavily web-search tool wrapper
-│   ├── requirements.txt       Pinned to versions verified against this codebase
-│   ├── .env.example
-│   └── data/                  Created at runtime: Chroma DB + a JSONL doc mirror for BM25
-└── frontend/                  Static chat UI (vanilla HTML/CSS/JS), served by FastAPI
-    ├── index.html
-    ├── style.css
-    └── app.js
+frontend/                 static chat page, served by FastAPI
+backend/app/
+  main.py                 API endpoints and streaming
+  graph/                  LangGraph state, nodes and wiring
+  retrieval/store.py      Chroma + a JSONL copy of all chunks for BM25
+  retrieval/reranker.py   cross-encoder/ms-marco-MiniLM-L-6-v2
+  ingestion/              file loaders, web scraper, safe page fetching
+  tools/web_search.py     Tavily
+  llm.py, config.py       Gemini model and settings
+backend/tests/            offline tests
 ```
 
-## Setup
+```
+question -> resolve follow-up -> route -> retrieve + rerank -> grade passages
+         -> (web search if none is relevant) -> generate -> self-check -> answer
+                                                   ^------ retry ------'
+```
 
-**1. Get API keys**
-- **Gemini** (required)
-- **Tavily** (optional, enables the web-search fallback): https://tavily.com
+| Method | Path | Purpose |
+|---|---|---|
+| GET | `/api/health` | Status, model, web search availability |
+| GET | `/api/sources` | Ingested sources and chunk counts |
+| POST | `/api/ingest/documents` | Multipart upload (`files`) |
+| POST | `/api/ingest/url` | `{url, crawl, max_pages}` |
+| POST | `/api/chat` | `{message, thread_id}`; `thread_id` is required |
+| GET | `/api/chat/stream` | Server-Sent Events: `token`, `reset`, `sources`, `done`, `stream_error` |
 
-**2. Install and configure**
+## Installation
+
+Python 3.12, a [Gemini API key](https://aistudio.google.com/app/apikey), and
+optionally a [Tavily key](https://tavily.com).
 
 ```bash
 cd backend
-python3 -m venv venv
-source venv/bin/activate          # Windows: venv\Scripts\activate
+python -m venv venv && source venv/bin/activate    # Windows: venv\Scripts\activate
 pip install -r requirements.txt
-
-cp .env.example .env
-# edit .env and paste in GOOGLE_API_KEY (and TAVILY_API_KEY if you have one)
+cp .env.example .env                               # add GOOGLE_API_KEY
+uvicorn app.main:app --port 8000                   # run from backend/
 ```
 
-**3. Run**
+Open http://localhost:8000. The embedding model (`all-MiniLM-L6-v2`) and the
+reranker download from Hugging Face on first use.
+
+Run the tests (no keys or downloads needed):
 
 ```bash
-# from the backend/ folder, with the venv active
-uvicorn app.main:app --reload --port 8000
+pip install -r requirements-dev.txt
+python -m pytest
 ```
 
-Open **http://localhost:8000** — that's the chat UI, served by the same FastAPI app.
-Interactive API docs are at http://localhost:8000/docs.
+## Limitations
 
-> Run uvicorn from inside `backend/` (not the repo root) — the storage paths in `.env` are
-> relative to the working directory the app starts from.
+- **No login or API key.** Anyone who can reach the port can chat, add documents
+  and spend your Gemini quota. Run it on your own machine only.
+- Conversations live in memory, are lost on restart and are never trimmed.
+- When the sources don't cover a question, the model may answer from general
+  knowledge. DocAnswer says that it couldn't find the answer instead.
+- Uploading the same file twice stores it twice, and documents can't be removed
+  without deleting `backend/data`.
+- Each question makes several model calls, so free-tier limits are easy to hit.
+- No Docker setup and no retrieval benchmark.
 
-The first time you ingest a document or send a message, two things download automatically in
-the background: the embedding model (~130MB, via `fastembed`) and the reranker model (a few
-tens of MB, via `flashrank`). Both need internet access once; after that they're cached locally
-and everything runs offline except the actual Google/Tavily API calls.
+## Relationship to DocAnswer
 
-## Using it
+| Here | In DocAnswer |
+|---|---|
+| FastAPI endpoints | Adapted, with an API key, rate limits and size limits |
+| Web page ingestion and crawl | Adapted, with stricter address checks and citations that link to the page |
+| Source list | Adapted |
+| Conversation memory by `thread_id` | Replaced: the client sends the recent turns |
+| Word-by-word answers | Not carried over: DocAnswer shows live steps, then the checked answer |
+| HTML chat page | Not carried over: DocAnswer has a Streamlit interface |
+| Hybrid search, reranking, grading, self-check | DocAnswer already had its own benchmarked version |
 
-- **Upload documents** or **add a website** from the sidebar before or during a conversation.
-  The "follow links on this site" checkbox does a shallow same-domain crawl (capped by
-  `SCRAPE_MAX_PAGES_DEFAULT`/`SCRAPE_MAX_PAGES_LIMIT` in `.env`).
-- Ask questions in the chat. Answers stream in token-by-token; retrieved sources appear as tags
-  under the response.
-- **New chat** starts a fresh conversation thread — it doesn't clear the knowledge base, just
-  the chat history.
-- If nothing's been ingested and `TAVILY_API_KEY` isn't set, the assistant answers from its own
-  general knowledge and says so rather than inventing sources.
+## License
 
-## API reference
+No license file has been added, so all rights are reserved by default.
 
-| Method | Path                    | Purpose                                            |
-|--------|-------------------------|-----------------------------------------------------|
-| GET    | `/api/health`           | Backend status, active model, web-search availability |
-| GET    | `/api/sources`          | List ingested sources and chunk counts             |
-| POST   | `/api/ingest/documents` | Multipart upload (`files`), PDF/TXT/MD/DOCX        |
-| POST   | `/api/ingest/url`       | JSON `{url, crawl, max_pages}`                     |
-| POST   | `/api/chat`             | JSON `{message, thread_id}` → full answer + sources |
-| GET    | `/api/chat/stream`      | SSE stream, query params `message` & `thread_id`   |
+## Author
 
-`thread_id` scopes conversation memory — reuse it across calls for the same conversation, use a
-new one to start fresh. Full request/response schemas are on the `/docs` page.
-
-## Extending this for production
-
-This is a reference implementation tuned for clarity and running entirely on free tiers. A few
-things worth swapping before relying on it for real traffic:
-
-- **Conversation memory** — `graph/build.py` uses LangGraph's in-process `MemorySaver`, which is
-  lost on restart and doesn't scale across multiple server processes. Swap in
-  [`SqliteSaver`](https://langchain-ai.github.io/langgraph/reference/checkpoints/) or a
-  Postgres-backed checkpointer for anything persistent.
-- **Streaming transport** — `/api/chat/stream` uses `GET` + query params so the browser's native
-  `EventSource` can consume it with no extra JS. That means the message text is subject to URL
-  length limits (fine for chat messages, but worth knowing). For very long inputs, switch to a
-  `POST` + `fetch`/`ReadableStream` reader on the frontend.
-- **GOOGLE rate limits** — this graph makes multiple LLM calls per turn (route, grade each
-  retrieved chunk, generate, groundedness check, relevance check). That's easy to hit on Google's
-  free tier during heavy testing. Lower `RETRIEVAL_K` / `MAX_SELF_CORRECT_RETRIES`, or move to a
-  paid tier, if you see 429s.
-- **BM25 rebuilds** — `retrieval/store.py` rebuilds the in-memory BM25 index from the full
-  corpus whenever new documents are ingested. Fine up to a few thousand chunks; for a large
-  corpus, move to a persistent hybrid-search backend (e.g. Elasticsearch/OpenSearch, or
-  Chroma's own metadata filtering plus a dedicated BM25 service).
-- **Auth** — there isn't any. `ALLOWED_ORIGINS` controls CORS, not access; add an auth
-  dependency to the routes in `main.py` before exposing this beyond localhost.
-
-## Troubleshooting
-
-- **"GOOGLE_API_KEY is not set"** — `.env` isn't being picked up. Confirm it's at
-  `backend/.env` (not the repo root) and that you're running uvicorn from `backend/`.
-- **Reranking/embeddings silently not improving results** — check server logs for a Hugging
-  Face download failure (blocked network, corporate proxy). The app degrades gracefully
-  (skips reranking, falls back to vector-only search) rather than crashing, but you'll get
-  better retrieval once the models can download.
-- **429 errors from Google** — you've hit the free-tier rate limit; see "Google rate limits" above.
+**Asad Ijaz**, GitHub: [@mirzaasadijaz](https://github.com/mirzaasadijaz)
